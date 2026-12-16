@@ -1,0 +1,33 @@
+{
+  "name": "readoir-api",
+  "version": "1.0.0",
+  "description": "Readoir REST API - Personal Digital Library, Reading Tracker, Journal & Reviews (PWS Final Project)",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "test": "node --test tests/swagger.test.js"
+  },
+  "keywords": [
+    "express",
+    "sequelize",
+    "postgresql",
+    "jwt",
+    "swagger",
+    "readoir"
+  ],
+  "author": "Rizqi Maulana",
+  "license": "ISC",
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
+    "nodemon": "^3.1.14",
+    "pg": "^8.22.0",
+    "pg-hstore": "^2.3.4",
+    "sequelize": "^6.37.8",
+    "sequelize-cli": "^6.6.5"
+  }
+}
