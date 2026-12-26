@@ -10,7 +10,6 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Dokumentasi & root endpoint dapat diakses tanpa login dan tanpa menunggu database.
 app.use(require("./docs/swagger"));
 
 app.get("/", (req, res) => {
