@@ -1,45 +1,194 @@
 const { Op } = require("sequelize");
-const { ReadingSession, Book } = require("../models");
+const { ReadingSession, Book, sequelize } = require("../models");
 const {
   parsePositiveInt,
-  parseOptionalInt,
-  isValidDateString
+  isValidDateString,
+  getTodayLocalString
 } = require("../utils/validation");
+
+const BOOK_SUMMARY_ATTRIBUTES = [
+  "id_book",
+  "judul",
+  "penulis",
+  "jumlah_halaman",
+  "cover_url",
+  "status_baca",
+  "halaman_terakhir",
+  "tanggal_selesai"
+];
+
+const validateSessionInput = (body, requireBookId = true) => {
+  let idBook = null;
+  if (body.id_book !== undefined || requireBookId) {
+    idBook = parsePositiveInt(body.id_book);
+    if (!idBook) {
+      return { error: "id_book wajib diisi dan harus berupa angka valid" };
+    }
+  }
+
+  const tanggalRaw =
+    typeof body.tanggal_membaca === "string" && body.tanggal_membaca.trim()
+      ? body.tanggal_membaca.trim()
+      : getTodayLocalString();
+
+  if (!isValidDateString(tanggalRaw)) {
+    return { error: "Format tanggal_membaca harus YYYY-MM-DD yang valid" };
+  }
+  if (tanggalRaw > getTodayLocalString()) {
+    return { error: "Tanggal membaca tidak boleh melebihi hari ini" };
+  }
+
+  const halamanAwal = Number(body.halaman_awal);
+  const halamanAkhir = Number(body.halaman_akhir);
+
+  if (!Number.isInteger(halamanAwal) || halamanAwal < 0) {
+    return { error: "halaman_awal harus berupa bilangan bulat >= 0" };
+  }
+  if (!Number.isInteger(halamanAkhir) || halamanAkhir < 0) {
+    return { error: "halaman_akhir harus berupa bilangan bulat >= 0" };
+  }
+  if (halamanAkhir < halamanAwal) {
+    return { error: "halaman_akhir tidak boleh lebih kecil daripada halaman_awal" };
+  }
+
+  let durasiMenit = null;
+  if (
+    body.durasi_menit !== undefined &&
+    body.durasi_menit !== null &&
+    body.durasi_menit !== ""
+  ) {
+    const parsedDurasi = Number(body.durasi_menit);
+    if (!Number.isInteger(parsedDurasi) || parsedDurasi < 1 || parsedDurasi > 1440) {
+      return {
+        error: "durasi_menit harus antara 1 hingga 1440 menit (maksimal 24 jam)"
+      };
+    }
+    durasiMenit = parsedDurasi;
+  }
+
+  return {
+    data: {
+      id_book: idBook,
+      tanggal_membaca: tanggalRaw,
+      halaman_awal: halamanAwal,
+      halaman_akhir: halamanAkhir,
+      jumlah_halaman_dibaca: halamanAkhir - halamanAwal,
+      durasi_menit: durasiMenit
+    }
+  };
+};
+
+const recalculateBookProgress = async (bookInstance, transaction) => {
+  const sessions = await ReadingSession.findAll({
+    where: { id_book: bookInstance.id_book },
+    attributes: ["halaman_akhir", "tanggal_membaca"],
+    order: [
+      ["halaman_akhir", "DESC"],
+      ["tanggal_membaca", "DESC"]
+    ],
+    transaction
+  });
+
+  if (sessions.length === 0) {
+    const nextStatus =
+      bookInstance.status_baca === "DNF" ? "DNF" : "Want to Read";
+    await bookInstance.update(
+      {
+        halaman_terakhir: 0,
+        status_baca: nextStatus,
+        tanggal_selesai: null
+      },
+      { transaction }
+    );
+    return;
+  }
+
+  const maxPage = Math.min(
+    sessions[0].halaman_akhir,
+    bookInstance.jumlah_halaman
+  );
+
+  let nextStatus = bookInstance.status_baca;
+  let nextTanggalSelesai = bookInstance.tanggal_selesai;
+
+  if (maxPage >= bookInstance.jumlah_halaman) {
+    nextStatus = "Completed";
+    nextTanggalSelesai =
+      bookInstance.tanggal_selesai || sessions[0].tanggal_membaca;
+  } else {
+    if (
+      bookInstance.status_baca === "Want to Read" ||
+      bookInstance.status_baca === "Completed"
+    ) {
+      nextStatus = "Currently Reading";
+    }
+    nextTanggalSelesai = null;
+  }
+
+  await bookInstance.update(
+    {
+      halaman_terakhir: maxPage,
+      status_baca: nextStatus,
+      tanggal_selesai: nextTanggalSelesai
+    },
+    { transaction }
+  );
+};
+
+const fetchSessionByIdForUser = async (idSession, idUser) => {
+  return ReadingSession.findOne({
+    where: { id_session: idSession },
+    include: [
+      {
+        model: Book,
+        as: "book",
+        where: { id_user: idUser },
+        required: true,
+        attributes: BOOK_SUMMARY_ATTRIBUTES
+      }
+    ]
+  });
+};
 
 const getReadingSessions = async (req, res, next) => {
   try {
     const search =
       typeof req.query.search === "string" ? req.query.search.trim() : "";
-    const idBook = req.query.id_book ? parsePositiveInt(req.query.id_book) : null;
+    const idBook =
+      req.query.id_book !== undefined ? parsePositiveInt(req.query.id_book) : null;
 
-    if (req.query.id_book && !idBook) {
+    if (req.query.id_book !== undefined && !idBook) {
       return res.status(400).json({
         success: false,
         message: "Parameter id_book tidak valid"
       });
     }
 
-    const sessionWhere = {};
+    const where = {};
     if (idBook) {
-      sessionWhere.id_book = idBook;
+      where.id_book = idBook;
     }
 
-    const bookWhere = { id_user: req.user.id_user };
     if (search) {
-      bookWhere[Op.or] = [
-        { judul: { [Op.iLike]: `%${search}%` } },
-        { penulis: { [Op.iLike]: `%${search}%` } }
+      where[Op.or] = [
+        { "$book.judul$": { [Op.iLike]: `%${search}%` } },
+        { "$book.penulis$": { [Op.iLike]: `%${search}%` } },
+        sequelize.where(
+          sequelize.cast(sequelize.col("ReadingSession.tanggal_membaca"), "TEXT"),
+          { [Op.iLike]: `%${search}%` }
+        )
       ];
     }
 
     const sessions = await ReadingSession.findAll({
-      where: sessionWhere,
+      where,
       include: [
         {
           model: Book,
           as: "book",
-          where: bookWhere,
-          attributes: ["id_book", "judul", "penulis", "jumlah_halaman"]
+          where: { id_user: req.user.id_user },
+          required: true,
+          attributes: BOOK_SUMMARY_ATTRIBUTES
         }
       ],
       order: [
@@ -50,7 +199,7 @@ const getReadingSessions = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: sessions
+      data: sessions.map((s) => s.toJSON())
     });
   } catch (err) {
     return next(err);
@@ -67,18 +216,7 @@ const getReadingSessionById = async (req, res, next) => {
       });
     }
 
-    const session = await ReadingSession.findOne({
-      where: { id_session: idSession },
-      include: [
-        {
-          model: Book,
-          as: "book",
-          where: { id_user: req.user.id_user },
-          attributes: ["id_book", "judul", "penulis", "jumlah_halaman"]
-        }
-      ]
-    });
-
+    const session = await fetchSessionByIdForUser(idSession, req.user.id_user);
     if (!session) {
       return res.status(404).json({
         success: false,
@@ -88,181 +226,99 @@ const getReadingSessionById = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: session
+      data: session.toJSON()
     });
   } catch (err) {
     return next(err);
   }
 };
 
-const validateSessionBody = (body, book) => {
-  const tanggalMembaca =
-    typeof body.tanggal_membaca === "string" && body.tanggal_membaca.trim()
-      ? body.tanggal_membaca.trim()
-      : new Date().toISOString().slice(0, 10);
-
-  if (!isValidDateString(tanggalMembaca)) {
-    return { error: "Format tanggal_membaca harus YYYY-MM-DD" };
-  }
-
-  const halamanAwal = Number(body.halaman_awal);
-  const halamanAkhir = Number(body.halaman_akhir);
-
-  if (!Number.isInteger(halamanAwal) || halamanAwal < 0) {
-    return { error: "halaman_awal harus berupa bilangan bulat >= 0" };
-  }
-
-  if (!Number.isInteger(halamanAkhir) || halamanAkhir < halamanAwal) {
-    return {
-      error: "halaman_akhir harus berupa bilangan bulat >= halaman_awal"
-    };
-  }
-
-  if (halamanAkhir > book.jumlah_halaman) {
-    return {
-      error: "halaman_akhir tidak boleh melebihi jumlah halaman buku"
-    };
-  }
-
-  const durasiMenit = parseOptionalInt(body.durasi_menit);
-  if (Number.isNaN(durasiMenit)) {
-    return { error: "durasi_menit harus berupa bilangan bulat" };
-  }
-  if (durasiMenit !== null && durasiMenit < 0) {
-    return { error: "durasi_menit harus >= 0" };
-  }
-
-  return {
-    data: {
-      tanggal_membaca: tanggalMembaca,
-      halaman_awal: halamanAwal,
-      halaman_akhir: halamanAkhir,
-      jumlah_halaman_dibaca: halamanAkhir - halamanAwal,
-      durasi_menit: durasiMenit
-    }
-  };
-};
-
 const createReadingSession = async (req, res, next) => {
-  try {
-    const idBook = parsePositiveInt(req.body.id_book);
-    if (!idBook) {
-      return res.status(400).json({
-        success: false,
-        message: "id_book wajib diisi dan harus berupa angka valid"
-      });
-    }
+  const validation = validateSessionInput(req.body, true);
+  if (validation.error) {
+    return res.status(400).json({
+      success: false,
+      message: validation.error
+    });
+  }
 
+  const input = validation.data;
+  const transaction = await sequelize.transaction();
+
+  try {
     const book = await Book.findOne({
-      where: { id_book: idBook, id_user: req.user.id_user }
+      where: { id_book: input.id_book, id_user: req.user.id_user },
+      transaction
     });
 
     if (!book) {
+      await transaction.rollback();
       return res.status(404).json({
         success: false,
         message: "Buku tidak ditemukan"
       });
     }
 
-    const validation = validateSessionBody(req.body, book);
-    if (validation.error) {
+    if (input.halaman_akhir > book.jumlah_halaman) {
+      await transaction.rollback();
       return res.status(400).json({
         success: false,
-        message: validation.error
+        message: `halaman_akhir tidak boleh melebihi jumlah halaman buku (${book.jumlah_halaman})`
       });
     }
 
-    const session = await ReadingSession.create({
-      ...validation.data,
-      id_book: idBook
-    });
+    const created = await ReadingSession.create(
+      {
+        tanggal_membaca: input.tanggal_membaca,
+        halaman_awal: input.halaman_awal,
+        halaman_akhir: input.halaman_akhir,
+        jumlah_halaman_dibaca: input.jumlah_halaman_dibaca,
+        durasi_menit: input.durasi_menit,
+        id_book: input.id_book
+      },
+      { transaction }
+    );
 
-    if (validation.data.halaman_akhir > book.halaman_terakhir) {
-      const nextStatus =
-        validation.data.halaman_akhir === book.jumlah_halaman
-          ? "Completed"
-          : book.status_baca === "Want to Read"
-            ? "Currently Reading"
-            : book.status_baca;
+    await recalculateBookProgress(book, transaction);
+    await transaction.commit();
 
-      await book.update({
-        halaman_terakhir: validation.data.halaman_akhir,
-        status_baca: nextStatus,
-        tanggal_selesai:
-          nextStatus === "Completed"
-            ? book.tanggal_selesai || validation.data.tanggal_membaca
-            : book.tanggal_selesai
-      });
-    }
+    const fullSession = await fetchSessionByIdForUser(
+      created.id_session,
+      req.user.id_user
+    );
 
     return res.status(201).json({
       success: true,
       message: "Sesi membaca berhasil dicatat",
-      data: session
+      data: fullSession.toJSON()
     });
   } catch (err) {
+    await transaction.rollback();
     return next(err);
   }
 };
 
 const updateReadingSession = async (req, res, next) => {
-  try {
-    const idSession = parsePositiveInt(req.params.id);
-    if (!idSession) {
-      return res.status(400).json({
-        success: false,
-        message: "ID sesi membaca tidak valid"
-      });
-    }
-
-    const existing = await ReadingSession.findOne({
-      where: { id_session: idSession },
-      include: [
-        {
-          model: Book,
-          as: "book",
-          where: { id_user: req.user.id_user }
-        }
-      ]
+  const idSession = parsePositiveInt(req.params.id);
+  if (!idSession) {
+    return res.status(400).json({
+      success: false,
+      message: "ID sesi membaca tidak valid"
     });
-
-    if (!existing) {
-      return res.status(404).json({
-        success: false,
-        message: "Sesi membaca tidak ditemukan"
-      });
-    }
-
-    const validation = validateSessionBody(req.body, existing.book);
-    if (validation.error) {
-      return res.status(400).json({
-        success: false,
-        message: validation.error
-      });
-    }
-
-    await existing.update(validation.data);
-
-    return res.status(200).json({
-      success: true,
-      message: "Sesi membaca berhasil diperbarui",
-      data: existing
-    });
-  } catch (err) {
-    return next(err);
   }
-};
 
-const deleteReadingSession = async (req, res, next) => {
+  const validation = validateSessionInput(req.body, false);
+  if (validation.error) {
+    return res.status(400).json({
+      success: false,
+      message: validation.error
+    });
+  }
+
+  const input = validation.data;
+  const transaction = await sequelize.transaction();
+
   try {
-    const idSession = parsePositiveInt(req.params.id);
-    if (!idSession) {
-      return res.status(400).json({
-        success: false,
-        message: "ID sesi membaca tidak valid"
-      });
-    }
-
     const existing = await ReadingSession.findOne({
       where: { id_session: idSession },
       include: [
@@ -270,27 +326,122 @@ const deleteReadingSession = async (req, res, next) => {
           model: Book,
           as: "book",
           where: { id_user: req.user.id_user },
-          attributes: ["id_book"]
+          required: true
         }
-      ]
+      ],
+      transaction
     });
 
     if (!existing) {
+      await transaction.rollback();
       return res.status(404).json({
         success: false,
         message: "Sesi membaca tidak ditemukan"
       });
     }
 
-    const deletedData = { id_session: existing.id_session };
-    await existing.destroy();
+    const oldBook = existing.book;
+    const targetBookId = input.id_book || oldBook.id_book;
+    const targetBook =
+      targetBookId === oldBook.id_book
+        ? oldBook
+        : await Book.findOne({
+            where: { id_book: targetBookId, id_user: req.user.id_user },
+            transaction
+          });
+
+    if (!targetBook) {
+      await transaction.rollback();
+      return res.status(404).json({
+        success: false,
+        message: "Buku tujuan tidak ditemukan"
+      });
+    }
+
+    if (input.halaman_akhir > targetBook.jumlah_halaman) {
+      await transaction.rollback();
+      return res.status(400).json({
+        success: false,
+        message: `halaman_akhir tidak boleh melebihi jumlah halaman buku (${targetBook.jumlah_halaman})`
+      });
+    }
+
+    await existing.update(
+      {
+        tanggal_membaca: input.tanggal_membaca,
+        halaman_awal: input.halaman_awal,
+        halaman_akhir: input.halaman_akhir,
+        jumlah_halaman_dibaca: input.jumlah_halaman_dibaca,
+        durasi_menit: input.durasi_menit,
+        id_book: targetBookId
+      },
+      { transaction }
+    );
+
+    if (oldBook.id_book !== targetBook.id_book) {
+      await recalculateBookProgress(oldBook, transaction);
+    }
+    await recalculateBookProgress(targetBook, transaction);
+
+    await transaction.commit();
+
+    const updated = await fetchSessionByIdForUser(idSession, req.user.id_user);
+
+    return res.status(200).json({
+      success: true,
+      message: "Sesi membaca berhasil diperbarui",
+      data: updated.toJSON()
+    });
+  } catch (err) {
+    await transaction.rollback();
+    return next(err);
+  }
+};
+
+const deleteReadingSession = async (req, res, next) => {
+  const idSession = parsePositiveInt(req.params.id);
+  if (!idSession) {
+    return res.status(400).json({
+      success: false,
+      message: "ID sesi membaca tidak valid"
+    });
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const existing = await ReadingSession.findOne({
+      where: { id_session: idSession },
+      include: [
+        {
+          model: Book,
+          as: "book",
+          where: { id_user: req.user.id_user },
+          required: true
+        }
+      ],
+      transaction
+    });
+
+    if (!existing) {
+      await transaction.rollback();
+      return res.status(404).json({
+        success: false,
+        message: "Sesi membaca tidak ditemukan"
+      });
+    }
+
+    const book = existing.book;
+    await existing.destroy({ transaction });
+    await recalculateBookProgress(book, transaction);
+    await transaction.commit();
 
     return res.status(200).json({
       success: true,
       message: "Sesi membaca berhasil dihapus",
-      data: deletedData
+      data: { id_session: idSession, id_book: book.id_book }
     });
   } catch (err) {
+    await transaction.rollback();
     return next(err);
   }
 };
