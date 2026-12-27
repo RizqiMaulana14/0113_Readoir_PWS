@@ -1,11 +1,22 @@
 const { Op } = require("sequelize");
-const { Book, Category, Review, sequelize } = require("../models");
 const {
+  Book,
+  Category,
+  Review,
+  JournalEntry,
+  ReadingSession,
+  sequelize
+} = require("../models");
+const {
+  HAS_LETTER_REGEX,
+  HAS_ALNUM_REGEX,
   parsePositiveInt,
   parseOptionalInt,
-  trimOrNull
+  trimOrNull,
+  isValidHttpUrl
 } = require("../utils/validation");
 
+const MAX_BOOK_PAGES = 50000;
 const VALID_STATUSES = [
   "Want to Read",
   "Currently Reading",
@@ -34,9 +45,16 @@ const formatBookResponse = (bookInstance) => {
   const persentaseProgres =
     totalPages > 0 ? Math.min(100, Math.round((lastPage / totalPages) * 100)) : 0;
 
+  const categories = Array.isArray(book.categories)
+    ? [...book.categories].sort((a, b) =>
+        a.nama_kategori.localeCompare(b.nama_kategori)
+      )
+    : [];
+
   return {
     ...book,
-    persentase_progres: persentaseProgres
+    persentase_progres: persentaseProgres,
+    categories
   };
 };
 
@@ -45,10 +63,20 @@ const validateBookInput = (body, defaultStatus = "Want to Read") => {
   const penulis = trimOrNull(body.penulis);
   const penerbit = trimOrNull(body.penerbit);
   const bahasa = trimOrNull(body.bahasa);
-  const coverUrl = normalizeCoverUrl(trimOrNull(body.cover_url));
+  const rawCoverUrl = trimOrNull(body.cover_url);
+
+  if (rawCoverUrl && !isValidHttpUrl(rawCoverUrl)) {
+    return {
+      error: "URL sampul harus berupa tautan http:// atau https:// yang valid"
+    };
+  }
+  const coverUrl = normalizeCoverUrl(rawCoverUrl);
 
   if (!judul) {
     return { error: "Judul buku wajib diisi" };
+  }
+  if (!HAS_ALNUM_REGEX.test(judul)) {
+    return { error: "Judul buku harus mengandung huruf atau angka" };
   }
   if (judul.length > 255) {
     return { error: "Judul buku maksimal 255 karakter" };
@@ -56,30 +84,53 @@ const validateBookInput = (body, defaultStatus = "Want to Read") => {
   if (!penulis) {
     return { error: "Nama penulis wajib diisi" };
   }
+  if (penulis.length < 2 || !HAS_LETTER_REGEX.test(penulis)) {
+    return { error: "Nama penulis minimal 2 karakter dan harus mengandung huruf" };
+  }
   if (penulis.length > 150) {
     return { error: "Nama penulis maksimal 150 karakter" };
   }
+  if (penerbit && (penerbit.length < 2 || !HAS_LETTER_REGEX.test(penerbit))) {
+    return {
+      error: "Nama penerbit minimal 2 karakter dan harus mengandung huruf"
+    };
+  }
   if (penerbit && penerbit.length > 100) {
     return { error: "Nama penerbit maksimal 100 karakter" };
+  }
+  if (bahasa && (bahasa.length < 2 || !HAS_LETTER_REGEX.test(bahasa))) {
+    return { error: "Bahasa minimal 2 karakter dan harus mengandung huruf" };
   }
   if (bahasa && bahasa.length > 50) {
     return { error: "Bahasa maksimal 50 karakter" };
   }
 
+  const maxAllowedYear = new Date().getFullYear() + 1;
   const tahunTerbit = parseOptionalInt(body.tahun_terbit);
   if (Number.isNaN(tahunTerbit)) {
     return { error: "Tahun terbit harus berupa angka" };
   }
-  if (tahunTerbit !== null && (tahunTerbit < 1000 || tahunTerbit > 9999)) {
-    return { error: "Tahun terbit harus terdiri dari 4 digit yang valid" };
+  if (
+    tahunTerbit !== null &&
+    (tahunTerbit < 1000 || tahunTerbit > maxAllowedYear)
+  ) {
+    return {
+      error: `Tahun terbit harus berada di antara 1000 hingga ${maxAllowedYear}`
+    };
   }
 
   const jumlahHalaman = Number(body.jumlah_halaman);
-  if (!Number.isInteger(jumlahHalaman) || jumlahHalaman <= 0) {
-    return { error: "Jumlah halaman wajib diisi dan harus lebih dari 0" };
+  if (
+    !Number.isInteger(jumlahHalaman) ||
+    jumlahHalaman <= 0 ||
+    jumlahHalaman > MAX_BOOK_PAGES
+  ) {
+    return {
+      error: `Jumlah halaman wajib diisi (1 hingga ${MAX_BOOK_PAGES} halaman)`
+    };
   }
 
-  const statusBaca =
+  let statusBaca =
     typeof body.status_baca === "string" && body.status_baca.trim()
       ? body.status_baca.trim()
       : defaultStatus;
@@ -89,12 +140,14 @@ const validateBookInput = (body, defaultStatus = "Want to Read") => {
     };
   }
 
-  const halamanTerakhirRaw =
-    body.halaman_terakhir === undefined ||
-    body.halaman_terakhir === null ||
-    body.halaman_terakhir === ""
-      ? 0
-      : Number(body.halaman_terakhir);
+  const hasExplicitLastPage =
+    body.halaman_terakhir !== undefined &&
+    body.halaman_terakhir !== null &&
+    body.halaman_terakhir !== "";
+
+  let halamanTerakhirRaw = hasExplicitLastPage
+    ? Number(body.halaman_terakhir)
+    : 0;
 
   if (!Number.isInteger(halamanTerakhirRaw) || halamanTerakhirRaw < 0) {
     return { error: "Halaman terakhir harus berupa bilangan bulat >= 0" };
@@ -103,6 +156,16 @@ const validateBookInput = (body, defaultStatus = "Want to Read") => {
     return {
       error: "Halaman terakhir tidak boleh melebihi jumlah halaman buku"
     };
+  }
+
+  if (statusBaca !== "DNF") {
+    if (halamanTerakhirRaw === jumlahHalaman) {
+      statusBaca = "Completed";
+    } else if (halamanTerakhirRaw > 0 && statusBaca === "Want to Read") {
+      statusBaca = "Currently Reading";
+    } else if (!hasExplicitLastPage && statusBaca === "Completed") {
+      halamanTerakhirRaw = jumlahHalaman;
+    }
   }
 
   let categoryIds = undefined;
@@ -128,6 +191,42 @@ const validateBookInput = (body, defaultStatus = "Want to Read") => {
       category_ids: categoryIds
     }
   };
+};
+
+const fetchBookByIdWithRelations = async (
+  idBook,
+  idUser,
+  includeReview = false
+) => {
+  const include = [
+    {
+      model: Category,
+      as: "categories",
+      attributes: ["id_category", "nama_kategori"],
+      through: { attributes: [] }
+    }
+  ];
+
+  if (includeReview) {
+    include.push({
+      model: Review,
+      as: "review",
+      attributes: ["id_review", "rating", "ulasan", "tanggal_ulasan", "id_book"]
+    });
+  }
+
+  const book = await Book.findOne({
+    where: { id_book: idBook, id_user: idUser },
+    include
+  });
+
+  if (!book) return null;
+
+  const formatted = formatBookResponse(book);
+  if (includeReview) {
+    formatted.review = formatted.review || null;
+  }
+  return formatted;
 };
 
 const syncBookCategories = async (bookInstance, idUser, categoryIds, transaction) => {
@@ -291,22 +390,7 @@ const getBookById = async (req, res, next) => {
       });
     }
 
-    const book = await Book.findOne({
-      where: { id_book: idBook, id_user: req.user.id_user },
-      include: [
-        {
-          model: Category,
-          as: "categories",
-          attributes: ["id_category", "nama_kategori"],
-          through: { attributes: [] }
-        },
-        {
-          model: Review,
-          as: "review"
-        }
-      ]
-    });
-
+    const book = await fetchBookByIdWithRelations(idBook, req.user.id_user, true);
     if (!book) {
       return res.status(404).json({
         success: false,
@@ -316,7 +400,7 @@ const getBookById = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: formatBookResponse(book)
+      data: book
     });
   } catch (err) {
     return next(err);
@@ -336,7 +420,6 @@ const createBook = async (req, res, next) => {
   const transaction = await sequelize.transaction();
 
   try {
-    const today = new Date().toISOString().slice(0, 10);
     const createdBook = await Book.create(
       {
         judul: input.judul,
@@ -347,7 +430,10 @@ const createBook = async (req, res, next) => {
         bahasa: input.bahasa,
         status_baca: input.status_baca,
         cover_url: input.cover_url,
-        tanggal_selesai: input.status_baca === "Completed" ? today : null,
+        tanggal_selesai:
+          input.status_baca === "Completed"
+            ? sequelize.literal("CURRENT_DATE")
+            : null,
         halaman_terakhir: input.halaman_terakhir,
         id_user: req.user.id_user
       },
@@ -363,22 +449,15 @@ const createBook = async (req, res, next) => {
 
     await transaction.commit();
 
-    const fullBook = await Book.findOne({
-      where: { id_book: createdBook.id_book, id_user: req.user.id_user },
-      include: [
-        {
-          model: Category,
-          as: "categories",
-          attributes: ["id_category", "nama_kategori"],
-          through: { attributes: [] }
-        }
-      ]
-    });
+    const fullBook = await fetchBookByIdWithRelations(
+      createdBook.id_book,
+      req.user.id_user
+    );
 
     return res.status(201).json({
       success: true,
       message: "Buku berhasil ditambahkan",
-      data: formatBookResponse(fullBook)
+      data: fullBook
     });
   } catch (err) {
     await transaction.rollback();
@@ -420,13 +499,41 @@ const updateBook = async (req, res, next) => {
       });
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    if (input.jumlah_halaman < existingBook.jumlah_halaman) {
+      const [maxSessionPage, maxQuotePage] = await Promise.all([
+        ReadingSession.max("halaman_akhir", {
+          where: { id_book: idBook },
+          transaction
+        }),
+        JournalEntry.max("halaman_kutipan", {
+          where: { id_book: idBook },
+          transaction
+        })
+      ]);
+
+      if (Number.isFinite(maxSessionPage) && input.jumlah_halaman < maxSessionPage) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Jumlah halaman tidak boleh lebih kecil dari halaman akhir sesi membaca tercatat (${maxSessionPage})`
+        });
+      }
+
+      if (Number.isFinite(maxQuotePage) && input.jumlah_halaman < maxQuotePage) {
+        await transaction.rollback();
+        return res.status(400).json({
+          success: false,
+          message: `Jumlah halaman tidak boleh lebih kecil dari halaman kutipan jurnal tercatat (${maxQuotePage})`
+        });
+      }
+    }
+
     let tanggalSelesai = null;
     if (input.status_baca === "Completed") {
       tanggalSelesai =
         existingBook.status_baca === "Completed" && existingBook.tanggal_selesai
           ? existingBook.tanggal_selesai
-          : today;
+          : sequelize.literal("CURRENT_DATE");
     }
 
     await existingBook.update(
@@ -454,22 +561,12 @@ const updateBook = async (req, res, next) => {
 
     await transaction.commit();
 
-    const updatedBook = await Book.findOne({
-      where: { id_book: idBook, id_user: req.user.id_user },
-      include: [
-        {
-          model: Category,
-          as: "categories",
-          attributes: ["id_category", "nama_kategori"],
-          through: { attributes: [] }
-        }
-      ]
-    });
+    const updatedBook = await fetchBookByIdWithRelations(idBook, req.user.id_user);
 
     return res.status(200).json({
       success: true,
       message: "Data buku berhasil diperbarui",
-      data: formatBookResponse(updatedBook)
+      data: updatedBook
     });
   } catch (err) {
     await transaction.rollback();
