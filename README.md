@@ -1,74 +1,173 @@
 # Readoir REST API (`0113_Readoir_PWS`)
 
-Backend REST API untuk aplikasi **Readoir** (*Personal Digital Library, Reading Tracker, Reading Journal & Book Reviews*) menggunakan **Node.js**, **Express.js**, **PostgreSQL (Supabase)**, **Sequelize ORM**, **JWT (Access & Refresh Token)**, dan **Swagger UI / OpenAPI 3.0.3**.
+Backend layanan REST API untuk aplikasi **Readoir** (*Personal Digital Library, Reading Tracker, Reading Journal, Book Reviews & AI Reading Assistant*) yang dibangun menggunakan **Node.js**, **Express.js**, **Sequelize ORM**, **PostgreSQL Cloud**, **Swagger / OpenAPI 3.0.3**, serta **Google Gemini AI** untuk Proyek Akhir mata kuliah **Pengembangan Web Service (PWS)**.
 
 ---
 
-## Teknologi
-- **Runtime & Framework:** Node.js, Express.js
-- **Database & ORM:** PostgreSQL, Sequelize ORM (`pg`, `pg-hstore`)
-- **Keamanan & Autentikasi:** `bcrypt`, `jsonwebtoken` (Access Token & Refresh Token), Role-based Authorization (`user`)
-- **Dokumentasi API:** Swagger UI (`/api-docs`) & OpenAPI 3.0.3 (`/openapi.json`)
-- **Deployment:** Vercel + Supabase
+## 1. Teknologi & Tautan Layanan
+- **Runtime & Framework**: Node.js & Express.js
+- **Database & ORM**: PostgreSQL Cloud dengan **Sequelize ORM** (`sequelize`, `pg`, `pg-hstore`)
+- **Autentikasi & Keamanan**: `jsonwebtoken` (JWT Access Token & Refresh Token), `bcrypt`, Role-based Authorization (`user`), `cors`, `dotenv`
+- **AI Reading Assistant**: Google Gemini API (`gemini-2.5-flash`) berbasis konteks koleksi buku pengguna dengan *guardrails* ketat dan antarmuka web (`/chat`)
+- **Dokumentasi API**: Swagger UI (`/api-docs`) & OpenAPI 3.0.3 (`/openapi.json`)
+- **Live API (Vercel)**: https://0113-readoir-pws.vercel.app/
+- **Swagger UI (Online)**: https://0113-readoir-pws.vercel.app/api-docs
+- **AI Chatbot UI (Online)**: https://0113-readoir-pws.vercel.app/chat
+- **Repositori GitHub**: [`0113_Readoir_PWS`](https://github.com/RizqiMaulana14/0113_Readoir_PWS)
 
 ---
 
-## Menjalankan di Lokal
-1. Install dependencies:
+## 2. Struktur Proyek
+```text
+├── index.js
+├── package.json
+├── .env.example
+├── .sequelizerc
+├── config/
+│   ├── config.js
+│   └── db.js
+├── models/
+│   ├── index.js
+│   ├── user.js
+│   ├── book.js
+│   ├── category.js
+│   ├── bookCategory.js
+│   ├── readingSession.js
+│   ├── journalEntry.js
+│   └── review.js
+├── controller/
+│   ├── authController.js
+│   ├── categoryController.js
+│   ├── bookController.js
+│   ├── readingSessionController.js
+│   ├── journalController.js
+│   ├── reviewController.js
+│   └── chatbotController.js
+├── middleware/
+│   ├── authMiddleware.js
+│   ├── roleMiddleware.js
+│   └── errorMiddleware.js
+├── routes/
+│   └── api.js
+├── utils/
+│   ├── jwt.js
+│   └── validation.js
+├── docs/
+│   ├── swagger.js
+│   ├── openapi.json
+│   ├── chat.js
+│   └── images/
+│       ├── erd.png
+│       └── use-case.png
+└── tests/
+    └── swagger.test.js
+```
+
+---
+
+## 3. Cara Menjalankan Lokal & Deployment
+1. Salin file `.env.example` menjadi `.env` lalu sesuaikan nilainya:
+   - `POSTGRES_URL` (connection string PostgreSQL Cloud) atau konfigurasi lokal `DB_USER`, `DB_PASS`, `DB_DATABASE`, `DB_HOST`, `DB_PORT`, `DB_DIALECT`
+   - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`
+   - `GEMINI_API_KEY` & `GEMINI_MODEL` (`gemini-2.5-flash`)
+   - `GOOGLE_BOOKS_API_KEY` *(opsional)*
+2. Install dependencies dan jalankan server:
    ```bash
    npm install
-   ```
-2. Salin `.env.example` menjadi `.env`, lalu isi konfigurasi PostgreSQL (`POSTGRES_URL` atau `DB_*`) dan `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`.
-3. Jalankan server:
-   ```bash
    npm run dev
    ```
-4. Buka dokumentasi Swagger UI di `http://localhost:3000/api-docs` dan OpenAPI JSON di `http://localhost:3000/openapi.json`.
-5. Jalankan smoke test:
+   *(Tabel pada database PostgreSQL akan otomatis disinkronkan melalui `sequelize.sync({ alter: true })` saat inisialisasi.)*
+3. Akses layanan lokal:
+   - Health Check: `GET http://localhost:3000/api/health`
+   - Swagger UI: `http://localhost:3000/api-docs`
+   - OpenAPI JSON: `http://localhost:3000/openapi.json`
+   - Tampilan Web AI Chatbot: `http://localhost:3000/chat`
+4. Jalankan pengujian otomatis (*smoke test*):
    ```bash
    npm test
    ```
+5. **Deployment Vercel**: Pastikan seluruh *Environment Variables* (`NODE_ENV=production`, `POSTGRES_URL`, `JWT_*`, `GEMINI_*`) sudah diisi pada dashboard Vercel. `index.js` mengekspor `module.exports = app` dan memasang `/api-docs` serta `/chat` sebelum middleware koneksi database.
 
 ---
 
-## Entitas Database (7 Tabel Berelasi)
-1. `users` (`id_user`, `nama`, `email`, `password`, `role`)
-2. `books` (`id_book`, `judul`, `penulis`, `penerbit`, `tahun_terbit`, `jumlah_halaman`, `bahasa`, `status_baca`, `cover_url`, `tanggal_selesai`, `halaman_terakhir`, `id_user`)
-3. `categories` (`id_category`, `nama_kategori`, `id_user`)
-4. `book_categories` (Many-to-Many `books` <-> `categories`)
-5. `reading_sessions` (`id_session`, `tanggal_membaca`, `halaman_awal`, `halaman_akhir`, `jumlah_halaman_dibaca`, `durasi_menit`, `id_book`)
-6. `journal_entries` (`id_journal`, `judul_jurnal`, `isi_catatan`, `kutipan`, `halaman_kutipan`, `file_path`, `tanggal_dibuat`, `id_book`)
-7. `reviews` (One-to-One `books` <-> `reviews`: `id_review`, `rating`, `ulasan`, `tanggal_ulasan`, `id_book`)
+## 4. Daftar Endpoint
+### Health Check, Dokumentasi & Antarmuka Web
+- `GET /` — informasi status server dan daftar tautan utama (`/api-docs`, `/openapi.json`, `/chat`)
+- `GET /api/health` — cek status server dan koneksi database (`sequelize.authenticate()`)
+- `GET /api-docs` — dokumentasi interaktif Swagger UI
+- `GET /openapi.json` — spesifikasi OpenAPI 3.0.3 (32 operasi & 33 schema)
+- `GET /chat` — halaman antarmuka web **Asisten Baca Readoir**
+
+### Authentication (`/api/auth`)
+- `POST /api/auth/register` — registrasi akun baru (`nama`, `email`, `password`; role default `user`)
+- `POST /api/auth/login` — login dan mendapatkan `accessToken` + `refreshToken`
+- `POST /api/auth/refresh` — memperbarui `accessToken` dan `refreshToken` menggunakan `refreshToken`
+- `POST /api/auth/logout` — logout terautentikasi *(Protected, Role: `user`)*
+- `GET /api/auth/me` — mengambil profil user yang sedang login *(Protected, Role: `user`)*
+
+### Category Management (`/api/categories`) *(Protected, Role: `user`)*
+- `GET /api/categories?search=...` — daftar kategori milik user beserta jumlah buku + pencarian nama kategori
+- `GET /api/categories/:id` — detail kategori beserta daftar buku di dalamnya
+- `POST /api/categories` — tambah kategori baru (validasi duplikasi per user)
+- `PUT /api/categories/:id` — ubah nama kategori
+- `DELETE /api/categories/:id` — hapus kategori tanpa menghapus buku terkait
+
+### Digital Library (`/api/books`) *(Protected, Role: `user`)*
+- `GET /api/books/search-external?q=...` — pencarian metadata buku via Google Books API
+- `GET /api/books?search=...&status=...` — daftar buku milik user + filter status baca (`Want to Read`, `Currently Reading`, `Completed`, `DNF`) & pencarian judul/penulis
+- `GET /api/books/:id` — detail buku lengkap beserta kategori, persentase progres, dan ulasan
+- `POST /api/books` — tambah buku baru beserta relasi kategori (`category_ids`)
+- `PUT /api/books/:id` — ubah informasi/status buku & sinkronisasi kategori
+- `DELETE /api/books/:id` — hapus buku beserta cascade ke data turunannya
+
+### Reading Tracker (`/api/reading-sessions`) *(Protected, Role: `user`)*
+- `GET /api/reading-sessions?search=...&id_book=...` — daftar riwayat membaca + filter `id_book` & pencarian judul/penulis buku
+- `GET /api/reading-sessions/:id` — detail sesi membaca beserta buku terkait
+- `POST /api/reading-sessions` — catat sesi membaca baru + sinkronisasi otomatis `halaman_terakhir`, `status_baca`, dan `tanggal_selesai` pada buku
+- `PUT /api/reading-sessions/:id` — ubah data sesi membaca
+- `DELETE /api/reading-sessions/:id` — hapus sesi membaca
+
+### Reading Journal (`/api/journals`) *(Protected, Role: `user`)*
+- `GET /api/journals?search=...&id_book=...` — daftar catatan jurnal membaca + filter `id_book` & pencarian judul, isi catatan, atau kutipan
+- `GET /api/journals/:id` — detail catatan jurnal beserta buku terkait
+- `POST /api/journals` — tambah catatan jurnal baru (judul, isi catatan, kutipan, halaman kutipan, tanggal)
+- `PUT /api/journals/:id` — ubah catatan jurnal
+- `DELETE /api/journals/:id` — hapus catatan jurnal
+
+### Rating & Review (`/api/reviews`) *(Protected, Role: `user`)*
+- `GET /api/reviews?search=...&rating=...` — daftar rating & ulasan + filter skor `rating` (1–10) & pencarian isi ulasan
+- `GET /api/reviews/:id` — detail rating & ulasan beserta buku terkait
+- `POST /api/reviews` — tambah rating (1–10) & ulasan (*One-to-One* per buku)
+- `PUT /api/reviews/:id` — ubah skor rating & ulasan
+- `DELETE /api/reviews/:id` — hapus ulasan buku
+
+### AI Reading Assistant (`/api/chatbot`) *(Protected, Role: `user`)*
+- `POST /api/chatbot` — kirim pertanyaan ke **Asisten Baca Readoir** (Google Gemini AI) dengan konteks koleksi buku, kategori, dan rating milik user, mendukung riwayat percakapan (`history`), *guardrails* domain literasi, anti *prompt injection*, dan output *plain text*
 
 ---
 
-## Fitur & Endpoint (`/api`)
-- **Authentication & Authorization (`/api/auth`):**
-  - `POST /api/auth/register` — registrasi user baru (role default `user`)
-  - `POST /api/auth/login` — login dan mendapatkan `accessToken` + `refreshToken`
-  - `POST /api/auth/refresh` — memperbarui token dengan `refreshToken`
-  - `POST /api/auth/logout` — logout terautentikasi
-  - `GET /api/auth/me` — profil user yang sedang login
-- **1. Category Management (`/api/categories`)** — CRUDS (`?search=...`)
-- **2. Digital Library / Books (`/api/books`)** — CRUDS (`?search=...&status=...`) + `/search-external?q=...`
-- **3. Reading Sessions (`/api/reading-sessions`)** — CRUDS (`?search=...&id_book=...`)
-- **4. Journal Entries (`/api/journals`)** — CRUDS (`?search=...&id_book=...`)
-- **5. Book Reviews (`/api/reviews`)** — CRUDS (`?search=...&rating=...`)
+## 5. Diagram Perancangan
+
+### Entity Relationship Diagram (ERD)
+![ERD Readoir PWS](docs/images/erd.png)
+
+### Use Case Diagram
+![Use Case Readoir PWS](docs/images/use-case.png)
 
 ---
 
-## Deployment Vercel
-- Pastikan environment variables di Vercel sudah diisi (`POSTGRES_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`, `NODE_ENV=production`).
-- `index.js` mengekspor `module.exports = app` dan memasang `/api-docs` sebelum middleware database.
-
----
-
-## Progress Mingguan (Weekly Progress)
+## 6. Progress Mingguan (Weekly Progress)
 
 Berikut adalah linimasa pengembangan backend **Readoir REST API (`0113_Readoir_PWS`)** berdasarkan riwayat *git commit*:
 
 ### 📅 Minggu 1 (16 Desember – 22 Desember 2026)
-- **Inisiasi Proyek & Konfigurasi Awal** ( `339fd41` , `0a45764` , `ebab2af` ) : Inisialisasi repositori proyek backend PWS, instalasi dependensi utama (`express`, `sequelize`, `pg`, `bcrypt`, `jsonwebtoken`, `dotenv`, `cors`), serta penambahan `.gitignore` dan `.sequelizerc`.
-- **Konfigurasi Koneksi Database Sequelize** ( `57b4f77` ) : Pengaturan `config/config.js`, `config/db.js`, dan `models/index.js` untuk mendukung koneksi PostgreSQL Cloud (SSL) maupun lokal melalui Sequelize ORM.
-- **Perancangan & Implementasi 7 Model Sequelize** ( `3c45a4e` , `970b373` , `cd913b8` , `ee36107` , `22fcb7e` , `b672fb7` , `586bc29` ) : Pembuatan seluruh model dan relasi antar entitas, meliputi `User` (dengan field `role`), `Book`, `Category`, `BookCategory` (*Many-to-Many*), `ReadingSession`, `JournalEntry`, serta `Review` (*One-to-One*).
-- **Utilitas Keamanan JWT & Validasi Data** ( `1799ba6` , `a65daa7` ) : Implementasi helper `utils/jwt.js` untuk pembuatan serta verifikasi *Access Token* dan *Refresh Token*, serta fungsi helper `utils/validation.js` untuk *parsing* dan validasi input data.
+- **Inisiasi Proyek & Konfigurasi Awal** (`339fd41`, `0a45764`, `ebab2af`) : Inisialisasi repositori proyek backend PWS, instalasi dependensi utama (`express`, `sequelize`, `pg`, `bcrypt`, `jsonwebtoken`, `dotenv`, `cors`), serta penambahan `.gitignore` dan `.sequelizerc`.
+- **Konfigurasi Koneksi Database Sequelize** (`57b4f77`) : Pengaturan `config/config.js`, `config/db.js`, dan `models/index.js` untuk mendukung koneksi PostgreSQL Cloud (SSL) maupun lokal melalui Sequelize ORM.
+- **Perancangan & Implementasi 7 Model Sequelize** (`3c45a4e`, `970b373`, `cd913b8`, `ee36107`, `22fcb7e`, `b672fb7`, `586bc29`) : Pembuatan seluruh model dan relasi antar entitas, meliputi `User` (dengan field `role`), `Book`, `Category`, `BookCategory` (*Many-to-Many*), `ReadingSession`, `JournalEntry`, serta `Review` (*One-to-One*).
+- **Utilitas Keamanan JWT & Validasi Data** (`1799ba6`, `a65daa7`, `e598bc5`) : Implementasi helper `utils/jwt.js` untuk pembuatan serta verifikasi *Access Token* dan *Refresh Token*, fungsi helper `utils/validation.js` untuk *parsing* dan validasi input data, serta pembaruan dokumentasi progres minggu pertama.
+
+### 📅 Minggu 2 (23 Desember – 27 Desember 2026)
+- **Middleware Keamanan, Role Authorization & Modul Auth** (`bd9e734`, `f2322d7`) : Implementasi `authMiddleware.js`, `roleMiddleware.js` (`authorizeRoles("user")`), `errorMiddleware.js`, serta endpoint autentikasi pada `authController.js` (`register`, `login`, `refresh`, `logout`, `me`).
+- **Implementasi 5 Fitur CRUDS & Routing API** (`3666f06`, `335650f`, `76b43eb`, `2e29aae`, `57cb42e`, `76295a3`, `9aa3894`, `3f41aae`, `098be1c`) : Pengembangan lengkap 5 modul CRUDS menggunakan Sequelize (`categories`, `books` + proxy Google Books API, `reading-sessions` dengan sinkronisasi progres otomatis, `journals`, dan `reviews`) beserta pendaftaran seluruh endpoint pada `routes/api.js`.
+- **Entry Point Vercel & Fitur Asisten Baca AI** (`25eb7f1`, `b40f67f`, `3a20a8a`, `4e1d8d5`) : Penyusunan `index.js` siap deployment Vercel dengan inisialisasi database otomatis, pengembangan `chatbotController.js` berbasis Gemini AI yang *context-aware* terhadap koleksi buku pengguna (lengkap dengan *guardrails* domain, anti *prompt injection*, dan output *plain text*), pembuatan halaman tampilan web `/chat` (`docs/chat.js`), serta integrasi route `POST /api/chatbot`.
+- **Dokumentasi Swagger / OpenAPI 3.0.3 & Pengujian Otomatis** (`d677643`, `efb43ef`, `5614070`) : Pembuatan route handler Swagger UI (`docs/swagger.js`), spesifikasi OpenAPI 3.0.3 (`docs/openapi.json`) untuk seluruh 32 operasi beserta 33 schema entitas dan autentikasi Bearer Token, serta smoke test otomatis (`tests/swagger.test.js`) untuk memverifikasi Swagger, OpenAPI, JWT, otorisasi role, dan halaman `/chat`.
