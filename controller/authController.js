@@ -5,6 +5,7 @@ const {
   signRefreshToken,
   verifyRefreshToken
 } = require("../utils/jwt");
+const { HAS_LETTER_REGEX } = require("../utils/validation");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BCRYPT_SALT_ROUNDS = 10;
@@ -24,6 +25,13 @@ const register = async (req, res, next) => {
       });
     }
 
+    if (nama.length < 2 || !HAS_LETTER_REGEX.test(nama)) {
+      return res.status(400).json({
+        success: false,
+        message: "Nama lengkap minimal 2 karakter dan harus mengandung huruf"
+      });
+    }
+
     if (nama.length > 100) {
       return res.status(400).json({
         success: false,
@@ -34,7 +42,14 @@ const register = async (req, res, next) => {
     if (!EMAIL_REGEX.test(email) || email.length > 100) {
       return res.status(400).json({
         success: false,
-        message: "Format alamat email tidak valid"
+        message: "Format alamat email tidak valid atau melebihi 100 karakter"
+      });
+    }
+
+    if (!password.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Password tidak boleh hanya berisi spasi"
       });
     }
 
@@ -45,7 +60,17 @@ const register = async (req, res, next) => {
       });
     }
 
-    const existing = await User.findOne({ where: { email } });
+    if (password.length > 72) {
+      return res.status(400).json({
+        success: false,
+        message: "Password maksimal 72 karakter"
+      });
+    }
+
+    const existing = await User.findOne({
+      where: { email },
+      attributes: ["id_user"]
+    });
     if (existing) {
       return res.status(409).json({
         success: false,
@@ -72,6 +97,15 @@ const register = async (req, res, next) => {
       }
     });
   } catch (err) {
+    if (
+      err.name === "SequelizeUniqueConstraintError" ||
+      (err.parent && err.parent.code === "23505")
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Email sudah terdaftar, silakan gunakan email lain"
+      });
+    }
     return next(err);
   }
 };
@@ -97,7 +131,10 @@ const login = async (req, res, next) => {
       });
     }
 
-    const userRow = await User.findOne({ where: { email } });
+    const userRow = await User.findOne({
+      where: { email },
+      attributes: ["id_user", "nama", "email", "password", "role"]
+    });
     if (!userRow) {
       return res.status(401).json({
         success: false,
@@ -209,7 +246,7 @@ const getProfile = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: user
+      data: user.toJSON()
     });
   } catch (err) {
     return next(err);
