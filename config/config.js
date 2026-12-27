@@ -19,17 +19,17 @@ const development = useUrl
       }
     }
   : {
-      username: process.env.DB_USER || "postgres",
-      password: process.env.DB_PASS || "",
-      database: process.env.DB_DATABASE || "readoir_db",
-      host: process.env.DB_HOST || "127.0.0.1",
-      port: Number(process.env.DB_PORT) || 5432,
-      dialect: process.env.DB_DIALECT || "postgres",
+      username: process.env.DB_USER,
+      password: process.env.DB_PASS,
+      database: process.env.DB_DATABASE,
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT),
+      dialect: process.env.DB_DIALECT,
       logging: false
     };
 
 const production = {
-  use_env_variable: useUrl || "POSTGRES_URL",
+  use_env_variable: useUrl,
   dialect: "postgres",
   logging: false,
   dialectOptions: {

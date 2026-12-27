@@ -11,13 +11,15 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use(require("./docs/swagger"));
+app.use(require("./docs/chat"));
 
 app.get("/", (req, res) => {
   return res.json({
     success: true,
     message: "Readoir REST API is running",
     docs: "/api-docs",
-    openapi: "/openapi.json"
+    openapi: "/openapi.json",
+    chat: "/chat"
   });
 });
 
