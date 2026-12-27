@@ -1,6 +1,10 @@
 const { Op } = require("sequelize");
 const { Category, Book, sequelize } = require("../models");
-const { parsePositiveInt, trimOrNull } = require("../utils/validation");
+const {
+  HAS_LETTER_REGEX,
+  parsePositiveInt,
+  trimOrNull
+} = require("../utils/validation");
 
 const getCategories = async (req, res, next) => {
   try {
@@ -22,7 +26,7 @@ const getCategories = async (req, res, next) => {
           through: { attributes: [] }
         }
       ],
-      order: [[sequelize.fn("LOWER", sequelize.col("nama_kategori")), "ASC"]]
+      order: [[sequelize.fn("LOWER", sequelize.col("Category.nama_kategori")), "ASC"]]
     });
 
     const data = categories.map((cat) => {
@@ -56,13 +60,17 @@ const getCategoryById = async (req, res, next) => {
 
     const category = await Category.findOne({
       where: { id_category: idCategory, id_user: req.user.id_user },
+      attributes: ["id_category", "nama_kategori", "id_user"],
       include: [
         {
           model: Book,
           as: "books",
+          where: { id_user: req.user.id_user },
+          required: false,
           through: { attributes: [] }
         }
-      ]
+      ],
+      order: [[{ model: Book, as: "books" }, "id_book", "DESC"]]
     });
 
     if (!category) {
@@ -74,7 +82,7 @@ const getCategoryById = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      data: category
+      data: category.toJSON()
     });
   } catch (err) {
     return next(err);
@@ -92,6 +100,13 @@ const createCategory = async (req, res, next) => {
       });
     }
 
+    if (namaKategori.length < 2 || !HAS_LETTER_REGEX.test(namaKategori)) {
+      return res.status(400).json({
+        success: false,
+        message: "Nama kategori minimal 2 karakter dan harus mengandung huruf"
+      });
+    }
+
     if (namaKategori.length > 100) {
       return res.status(400).json({
         success: false,
@@ -102,8 +117,12 @@ const createCategory = async (req, res, next) => {
     const duplicate = await Category.findOne({
       where: {
         id_user: req.user.id_user,
-        nama_kategori: { [Op.iLike]: namaKategori }
-      }
+        [Op.and]: sequelize.where(
+          sequelize.fn("LOWER", sequelize.col("nama_kategori")),
+          namaKategori.toLowerCase()
+        )
+      },
+      attributes: ["id_category"]
     });
 
     if (duplicate) {
@@ -129,6 +148,15 @@ const createCategory = async (req, res, next) => {
       }
     });
   } catch (err) {
+    if (
+      err.name === "SequelizeUniqueConstraintError" ||
+      (err.parent && err.parent.code === "23505")
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Nama kategori sudah ada"
+      });
+    }
     return next(err);
   }
 };
@@ -148,6 +176,13 @@ const updateCategory = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: "Nama kategori wajib diisi"
+      });
+    }
+
+    if (namaKategori.length < 2 || !HAS_LETTER_REGEX.test(namaKategori)) {
+      return res.status(400).json({
+        success: false,
+        message: "Nama kategori minimal 2 karakter dan harus mengandung huruf"
       });
     }
 
@@ -172,9 +207,13 @@ const updateCategory = async (req, res, next) => {
     const duplicate = await Category.findOne({
       where: {
         id_user: req.user.id_user,
-        nama_kategori: { [Op.iLike]: namaKategori },
-        id_category: { [Op.ne]: idCategory }
-      }
+        id_category: { [Op.ne]: idCategory },
+        [Op.and]: sequelize.where(
+          sequelize.fn("LOWER", sequelize.col("nama_kategori")),
+          namaKategori.toLowerCase()
+        )
+      },
+      attributes: ["id_category"]
     });
 
     if (duplicate) {
@@ -189,9 +228,22 @@ const updateCategory = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: "Kategori berhasil diperbarui",
-      data: existing
+      data: {
+        id_category: existing.id_category,
+        nama_kategori: existing.nama_kategori,
+        id_user: existing.id_user
+      }
     });
   } catch (err) {
+    if (
+      err.name === "SequelizeUniqueConstraintError" ||
+      (err.parent && err.parent.code === "23505")
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Nama kategori sudah ada"
+      });
+    }
     return next(err);
   }
 };
