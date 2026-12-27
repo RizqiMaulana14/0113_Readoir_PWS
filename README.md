@@ -121,11 +121,11 @@ Backend layanan REST API untuk aplikasi **Readoir** (*Personal Digital Library, 
 - `DELETE /api/books/:id` — hapus buku beserta cascade ke data turunannya
 
 ### Reading Tracker (`/api/reading-sessions`) *(Protected, Role: `user`)*
-- `GET /api/reading-sessions?search=...&id_book=...` — daftar riwayat membaca + filter `id_book` & pencarian judul/penulis buku
+- `GET /api/reading-sessions?search=...&id_book=...` — daftar riwayat membaca + filter `id_book` & pencarian judul buku, penulis, atau tanggal membaca
 - `GET /api/reading-sessions/:id` — detail sesi membaca beserta buku terkait
-- `POST /api/reading-sessions` — catat sesi membaca baru + sinkronisasi otomatis `halaman_terakhir`, `status_baca`, dan `tanggal_selesai` pada buku
-- `PUT /api/reading-sessions/:id` — ubah data sesi membaca
-- `DELETE /api/reading-sessions/:id` — hapus sesi membaca
+- `POST /api/reading-sessions` — catat sesi membaca baru + hitung ulang otomatis `halaman_terakhir`, `status_baca`, dan `tanggal_selesai` pada buku secara transaksional
+- `PUT /api/reading-sessions/:id` — ubah data sesi membaca + hitung ulang progres buku secara transaksional
+- `DELETE /api/reading-sessions/:id` — hapus sesi membaca + hitung ulang progres buku secara transaksional
 
 ### Reading Journal (`/api/journals`) *(Protected, Role: `user`)*
 - `GET /api/journals?search=...&id_book=...` — daftar catatan jurnal membaca + filter `id_book` & pencarian judul, isi catatan, atau kutipan
@@ -135,7 +135,7 @@ Backend layanan REST API untuk aplikasi **Readoir** (*Personal Digital Library, 
 - `DELETE /api/journals/:id` — hapus catatan jurnal
 
 ### Rating & Review (`/api/reviews`) *(Protected, Role: `user`)*
-- `GET /api/reviews?search=...&rating=...` — daftar rating & ulasan + filter skor `rating` (1–10) & pencarian isi ulasan
+- `GET /api/reviews?search=...&rating=...` — daftar rating & ulasan + filter skor `rating` (1–10) & pencarian judul buku atau isi ulasan
 - `GET /api/reviews/:id` — detail rating & ulasan beserta buku terkait
 - `POST /api/reviews` — tambah rating (1–10) & ulasan (*One-to-One* per buku)
 - `PUT /api/reviews/:id` — ubah skor rating & ulasan
@@ -171,3 +171,5 @@ Berikut adalah linimasa pengembangan backend **Readoir REST API (`0113_Readoir_P
 - **Implementasi 5 Fitur CRUDS & Routing API** (`3666f06`, `335650f`, `76b43eb`, `2e29aae`, `57cb42e`, `76295a3`, `9aa3894`, `3f41aae`, `098be1c`) : Pengembangan lengkap 5 modul CRUDS menggunakan Sequelize (`categories`, `books` + proxy Google Books API, `reading-sessions` dengan sinkronisasi progres otomatis, `journals`, dan `reviews`) beserta pendaftaran seluruh endpoint pada `routes/api.js`.
 - **Entry Point Vercel & Fitur Asisten Baca AI** (`25eb7f1`, `b40f67f`, `3a20a8a`, `4e1d8d5`) : Penyusunan `index.js` siap deployment Vercel dengan inisialisasi database otomatis, pengembangan `chatbotController.js` berbasis Gemini AI yang *context-aware* terhadap koleksi buku pengguna (lengkap dengan *guardrails* domain, anti *prompt injection*, dan output *plain text*), pembuatan halaman tampilan web `/chat` (`docs/chat.js`), serta integrasi route `POST /api/chatbot`.
 - **Dokumentasi Swagger / OpenAPI 3.0.3 & Pengujian Otomatis** (`d677643`, `efb43ef`, `5614070`) : Pembuatan route handler Swagger UI (`docs/swagger.js`), spesifikasi OpenAPI 3.0.3 (`docs/openapi.json`) untuk seluruh 32 operasi beserta 33 schema entitas dan autentikasi Bearer Token, serta smoke test otomatis (`tests/swagger.test.js`) untuk memverifikasi Swagger, OpenAPI, JWT, otorisasi role, dan halaman `/chat`.
+- **Diagram Perancangan & Pembaruan Dokumentasi** (`b5acfb8`, `98fbb35`, `c7755d9`) : Penambahan diagram **ERD** dan **Use Case** pada `docs/images/`, pembaruan struktur `README.md`, serta pencantuman tautan layanan live Vercel dan Swagger UI.
+- **Penyempurnaan Validasi Input, Keamanan Error Handling & Konsistensi Data** (`104fad2`, `c310c2b`, `700a6d6`, `8adf80b`, `1234866`, `a623d7b`, `3c22331`, `ed3b589`) : Penyempurnaan helper validasi tanggal kalender/URL/karakter, perbaikan penanganan HTTP `409 Conflict` serta penyembunyian detail error `500`, penyempurnaan validasi batas password (`bcrypt`) & duplikasi `LOWER(nama_kategori)`, cek integritas halaman lintas tabel pada pembaruan buku, hitung ulang progres buku secara transaksional (`recalculateBookProgress`) pada `POST`/`PUT`/`DELETE` sesi membaca, penyempurnaan validasi konsistensi kutipan jurnal, serta perluasan pencarian ulasan berdasarkan judul buku.
