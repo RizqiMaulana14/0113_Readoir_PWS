@@ -5,6 +5,7 @@ const bookController = require("../controller/bookController");
 const readingSessionController = require("../controller/readingSessionController");
 const journalController = require("../controller/journalController");
 const reviewController = require("../controller/reviewController");
+const chatbotController = require("../controller/chatbotController");
 const authMiddleware = require("../middleware/authMiddleware");
 const authorizeRoles = require("../middleware/roleMiddleware");
 
@@ -46,5 +47,7 @@ router.get("/reviews/:id", authMiddleware, authorizeRoles("user"), reviewControl
 router.post("/reviews", authMiddleware, authorizeRoles("user"), reviewController.createReview);
 router.put("/reviews/:id", authMiddleware, authorizeRoles("user"), reviewController.updateReview);
 router.delete("/reviews/:id", authMiddleware, authorizeRoles("user"), reviewController.deleteReview);
+
+router.post("/chatbot", authMiddleware, authorizeRoles("user"), chatbotController.chat);
 
 module.exports = router;
