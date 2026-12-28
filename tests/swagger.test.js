@@ -41,6 +41,19 @@ test("Swagger, OpenAPI, JWT, Role Authorization, dan kecocokan router", async ()
     assert.equal(chatUi.status, 200);
     assert.match(await chatUi.text(), /Readoir AI Assistant/);
 
+    const chatCss = await fetch(base + "/chat/style.css");
+    assert.equal(chatCss.status, 200);
+    assert.match(await chatCss.text(), /\.bubble/);
+
+    const chatJs = await fetch(base + "/chat/app.js");
+    assert.equal(chatJs.status, 200);
+    assert.match(await chatJs.text(), /\/api\/chatbot/);
+
+    const rootRes = await fetch(base + "/");
+    assert.equal(rootRes.status, 200);
+    const rootJson = await rootRes.json();
+    assert.equal(rootJson.chat, "/chat");
+
     const response = await fetch(base + "/openapi.json");
     assert.equal(response.status, 200);
     const spec = await response.json();
