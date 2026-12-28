@@ -1,3 +1,4 @@
+const path = require("path");
 const express = require("express");
 const cors = require("cors");
 const connectDatabase = require("./config/db");
@@ -11,7 +12,10 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use(require("./docs/swagger"));
-app.use(require("./docs/chat"));
+app.get("/chat", (req, res) => {
+  return res.sendFile(path.join(__dirname, "public", "chat", "index.html"));
+});
+app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/", (req, res) => {
   return res.json({
