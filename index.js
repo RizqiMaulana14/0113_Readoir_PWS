@@ -10,6 +10,12 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use((req, res, next) => {
+  if (req.body === undefined) {
+    req.body = {};
+  }
+  return next();
+});
 
 app.use(require("./docs/swagger"));
 app.get("/chat", (req, res) => {

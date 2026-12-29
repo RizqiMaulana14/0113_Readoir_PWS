@@ -10,6 +10,16 @@ const errorHandler = (err, req, res, next) => {
     return next(err);
   }
 
+  if (
+    err.type === "entity.parse.failed" ||
+    (err instanceof SyntaxError && (err.status === 400 || err.statusCode === 400))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Format JSON pada request body tidak valid"
+    });
+  }
+
   console.error("Unhandled error:", err);
 
   if (err.name === "SequelizeValidationError") {
@@ -32,7 +42,7 @@ const errorHandler = (err, req, res, next) => {
     });
   }
 
-  const statusCode = err.statusCode || 500;
+  const statusCode = err.statusCode || err.status || 500;
   const message =
     statusCode === 500 ? "Terjadi kesalahan pada server" : err.message;
 

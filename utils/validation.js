@@ -27,11 +27,9 @@ const isValidDateString = (value) => {
 };
 
 const getTodayLocalString = () => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta"
+  }).format(new Date());
 };
 
 const isValidHttpUrl = (value) => {
