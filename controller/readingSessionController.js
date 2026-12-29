@@ -78,6 +78,67 @@ const validateSessionInput = (body, requireBookId = true) => {
   };
 };
 
+const checkSessionChronology = (
+  existingSessions,
+  tanggalMembaca,
+  halamanAwal,
+  halamanAkhir
+) => {
+  for (const other of existingSessions) {
+    const otherDate = String(other.tanggal_membaca);
+    const otherStart = Number(other.halaman_awal);
+    const otherEnd = Number(other.halaman_akhir);
+
+    const isLaterInBook =
+      (halamanAkhir > otherEnd && halamanAwal >= otherStart) ||
+      (halamanAwal >= otherEnd && halamanAkhir > otherStart);
+
+    if (isLaterInBook && tanggalMembaca < otherDate) {
+      return `Tanggal membaca tidak boleh lebih awal dari sesi halaman sebelumnya (${otherStart}–${otherEnd} pada ${otherDate})`;
+    }
+
+    const isEarlierInBook =
+      (halamanAkhir < otherEnd && halamanAwal <= otherStart) ||
+      (halamanAkhir <= otherStart && halamanAwal < otherEnd);
+
+    if (isEarlierInBook && tanggalMembaca > otherDate) {
+      return `Tanggal membaca tidak boleh lebih baru dari sesi halaman selanjutnya (${otherStart}–${otherEnd} pada ${otherDate})`;
+    }
+  }
+  return null;
+};
+
+const validateSessionChronology = async (
+  idBook,
+  tanggalMembaca,
+  halamanAwal,
+  halamanAkhir,
+  excludeSessionId,
+  transaction
+) => {
+  const where = { id_book: idBook };
+  if (excludeSessionId) {
+    where.id_session = { [Op.ne]: excludeSessionId };
+  }
+
+  const existingSessions = await ReadingSession.findAll({
+    where,
+    attributes: ["id_session", "tanggal_membaca", "halaman_awal", "halaman_akhir"],
+    order: [
+      ["tanggal_membaca", "ASC"],
+      ["halaman_awal", "ASC"]
+    ],
+    transaction
+  });
+
+  return checkSessionChronology(
+    existingSessions,
+    tanggalMembaca,
+    halamanAwal,
+    halamanAkhir
+  );
+};
+
 const recalculateBookProgress = async (bookInstance, transaction) => {
   const sessions = await ReadingSession.findAll({
     where: { id_book: bookInstance.id_book },
@@ -267,6 +328,22 @@ const createReadingSession = async (req, res, next) => {
       });
     }
 
+    const chronologyError = await validateSessionChronology(
+      input.id_book,
+      input.tanggal_membaca,
+      input.halaman_awal,
+      input.halaman_akhir,
+      null,
+      transaction
+    );
+    if (chronologyError) {
+      await transaction.rollback();
+      return res.status(400).json({
+        success: false,
+        message: chronologyError
+      });
+    }
+
     const created = await ReadingSession.create(
       {
         tanggal_membaca: input.tanggal_membaca,
@@ -366,6 +443,22 @@ const updateReadingSession = async (req, res, next) => {
       });
     }
 
+    const chronologyError = await validateSessionChronology(
+      targetBookId,
+      input.tanggal_membaca,
+      input.halaman_awal,
+      input.halaman_akhir,
+      idSession,
+      transaction
+    );
+    if (chronologyError) {
+      await transaction.rollback();
+      return res.status(400).json({
+        success: false,
+        message: chronologyError
+      });
+    }
+
     await existing.update(
       {
         tanggal_membaca: input.tanggal_membaca,
@@ -451,5 +544,6 @@ module.exports = {
   getReadingSessionById,
   createReadingSession,
   updateReadingSession,
-  deleteReadingSession
+  deleteReadingSession,
+  checkSessionChronology
 };
