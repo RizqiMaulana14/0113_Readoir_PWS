@@ -85,14 +85,22 @@ test("Swagger, OpenAPI, JWT, Role Authorization, dan kecocokan router", async ()
       }
     }
 
+    let refCount = 0;
     const verifyRefs = (v) => {
       if (!v || typeof v !== "object") return;
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(v, ""),
+        false,
+        "Ditemukan key kosong pada spesifikasi OpenAPI (kemungkinan $ref rusak)"
+      );
       if (v.$ref) {
+        refCount++;
         assert.ok(spec.components.schemas[v.$ref.split("/").pop()], v.$ref);
       }
       for (const child of Object.values(v)) verifyRefs(child);
     };
     verifyRefs(spec);
+    assert.ok(refCount > 0, "Spesifikasi OpenAPI harus memiliki referensi $ref yang valid");
 
     const protectedRes = await fetch(base + "/api/books");
     assert.equal(protectedRes.status, 401);
@@ -108,6 +116,18 @@ test("Swagger, OpenAPI, JWT, Role Authorization, dan kecocokan router", async ()
       body: "{}"
     });
     assert.equal(loginRes.status, 400);
+
+    const emptyBodyLoginRes = await fetch(base + "/api/auth/login", {
+      method: "POST"
+    });
+    assert.equal(emptyBodyLoginRes.status, 400);
+
+    const invalidJsonRes = await fetch(base + "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{invalid json"
+    });
+    assert.equal(invalidJsonRes.status, 400);
 
     const guestToken = signAccessToken({
       id_user: 1,
