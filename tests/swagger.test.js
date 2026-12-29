@@ -22,6 +22,7 @@ require.cache[dbPath] = {
 const app = require("../index");
 const apiRouter = require("../routes/api");
 const { signAccessToken } = require("../utils/jwt");
+const { checkSessionChronology } = require("../controller/readingSessionController");
 
 test("Swagger, OpenAPI, JWT, Role Authorization, dan kecocokan router", async () => {
   const server = app.listen(0, "127.0.0.1");
@@ -142,4 +143,33 @@ test("Swagger, OpenAPI, JWT, Role Authorization, dan kecocokan router", async ()
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("checkSessionChronology memvalidasi kronologi tanggal berbasis urutan halaman", () => {
+  const existing = [
+    { tanggal_membaca: "2026-12-20", halaman_awal: 0, halaman_akhir: 50 },
+    { tanggal_membaca: "2026-12-24", halaman_awal: 50, halaman_akhir: 100 }
+  ];
+
+  // Sesi lanjutan dengan tanggal lebih awal dari sesi sebelumnya -> ditolak
+  const earlierThanPrev = checkSessionChronology(existing, "2026-12-19", 50, 80);
+  assert.match(earlierThanPrev, /tidak boleh lebih awal/);
+
+  // Sesi lanjutan setelah 50-100 dengan tanggal lebih awal dari 2026-12-24 -> ditolak
+  const earlierThanSecond = checkSessionChronology(existing, "2026-12-22", 100, 150);
+  assert.match(earlierThanSecond, /tidak boleh lebih awal/);
+
+  // Sesi backfill (halaman lebih awal) dengan tanggal lebih baru dari sesi lanjutan -> ditolak
+  const backfillTooLate = checkSessionChronology(existing, "2026-12-25", 10, 40);
+  assert.match(backfillTooLate, /tidak boleh lebih baru/);
+
+  // Sesi backfill valid (di antara tanggal sesi sebelumnya dan selanjutnya) -> lolos
+  assert.equal(checkSessionChronology(existing, "2026-12-22", 25, 50), null);
+
+  // Banyak sesi pada tanggal yang sama -> tetap diperbolehkan
+  assert.equal(checkSessionChronology(existing, "2026-12-24", 100, 140), null);
+  assert.equal(checkSessionChronology(existing, "2026-12-20", 0, 25), null);
+
+  // Sesi lanjutan normal pada tanggal lebih baru -> lolos
+  assert.equal(checkSessionChronology(existing, "2026-12-26", 100, 160), null);
 });
